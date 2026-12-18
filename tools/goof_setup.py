@@ -209,7 +209,8 @@ def bundle_dlls(exe: Path, dll_dir: Path, dist: Path, objdump: str | None) -> li
     """Copy SDL2.dll and every other DLL the player imports that lives in the
     compiler's bin directory (i.e. is not a Windows system DLL), recursively,
     so dist/ runs without the toolchain on PATH."""
-    copied, todo = [], ["SDL2.dll"]
+    # Include SDL3.dll for MSYS2 sdl2-compat, which loads SDL3.dll dynamically at runtime.
+    copied, todo = [], ["SDL2.dll", "SDL3.dll"]
     seen = set()
     if objdump:
         todo += pe_imports(objdump, exe)

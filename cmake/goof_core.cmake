@@ -35,9 +35,13 @@
 #   GOOF_AOT_GENERATED_DIR  generated AOT C directory (tools/generate_aot.py)
 #   GOOF_ENGINE_DIR         snesrecomp checkout (default: external/snesrecomp)
 
-if(NOT GOOF_AOT_GENERATED_DIR)
+option(GOOF_USE_AOT
+  "Compile generated AOT C banks into goof_core (OFF = interpreter-only, no ROM needed at build time)"
+  ON)
+
+if(GOOF_USE_AOT AND NOT GOOF_AOT_GENERATED_DIR)
   message(FATAL_ERROR
-    "Set -DGOOF_AOT_GENERATED_DIR=<dir written by tools/generate_aot.py>")
+    "Set -DGOOF_AOT_GENERATED_DIR=<dir written by tools/generate_aot.py> or pass -DGOOF_USE_AOT=OFF")
 endif()
 
 get_filename_component(GOOF_SOURCE_DIR ${CMAKE_CURRENT_LIST_DIR}/.. ABSOLUTE)
@@ -46,13 +50,17 @@ set(GOOF_ENGINE_DIR ${GOOF_SOURCE_DIR}/external/snesrecomp CACHE PATH
 set(GOOF_PHASE4_DIR ${GOOF_SOURCE_DIR}/runtime)
 set(GOOF_RUNNER_DIR ${GOOF_ENGINE_DIR}/runner/src)
 
-foreach(goof_required ${GOOF_RUNNER_DIR}/snes/snes.c
-        ${GOOF_AOT_GENERATED_DIR}/dispatch_v2.c)
+set(GOOF_REQUIRED_FILES ${GOOF_RUNNER_DIR}/snes/snes.c)
+if(GOOF_USE_AOT)
+  list(APPEND GOOF_REQUIRED_FILES ${GOOF_AOT_GENERATED_DIR}/dispatch_v2.c)
+endif()
+foreach(goof_required ${GOOF_REQUIRED_FILES})
   if(NOT EXISTS ${goof_required})
     message(FATAL_ERROR "goof_core.cmake: missing ${goof_required}")
   endif()
 endforeach()
 unset(goof_required)
+unset(GOOF_REQUIRED_FILES)
 
 set(GOOF_CORE_SNES_SOURCES
   ${GOOF_RUNNER_DIR}/snes/apu.c
@@ -85,12 +93,20 @@ set(GOOF_CORE_SOURCES
   ${GOOF_RUNNER_DIR}/audio_trace.c
   ${GOOF_RUNNER_DIR}/ppu_dma_trace.c
   ${GOOF_CORE_SNES_SOURCES}
-  ${GOOF_AOT_GENERATED_DIR}/bank00_v2.c
-  ${GOOF_AOT_GENERATED_DIR}/bank01_v2.c
-  ${GOOF_AOT_GENERATED_DIR}/bank02_v2.c
-  ${GOOF_AOT_GENERATED_DIR}/dispatch_v2.c
-  ${GOOF_AOT_GENERATED_DIR}/aot_entries_v2.c
-  ${GOOF_AOT_GENERATED_DIR}/unresolved_stubs_v2.c)
+)
+
+if(GOOF_USE_AOT)
+  list(APPEND GOOF_CORE_SOURCES
+    ${GOOF_AOT_GENERATED_DIR}/bank00_v2.c
+    ${GOOF_AOT_GENERATED_DIR}/bank01_v2.c
+    ${GOOF_AOT_GENERATED_DIR}/bank02_v2.c
+    ${GOOF_AOT_GENERATED_DIR}/dispatch_v2.c
+    ${GOOF_AOT_GENERATED_DIR}/aot_entries_v2.c
+    ${GOOF_AOT_GENERATED_DIR}/unresolved_stubs_v2.c)
+else()
+  message(STATUS "GOOF_USE_AOT=OFF: building ROM-free interpreter-only goof_core")
+  list(APPEND GOOF_CORE_SOURCES ${GOOF_PHASE4_DIR}/goof_aot_stub.c)
+endif()
 
 set(GOOF_CORE_RENDER_SOURCES ${GOOF_PHASE4_DIR}/goof_headless_renderer.c)
 

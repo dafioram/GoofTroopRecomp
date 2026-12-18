@@ -132,6 +132,7 @@ if(GOOF_BUILD_FRONTEND)
     # -mconsole pins the console subsystem.  The executable is named
     # GoofTroopRecomp.exe and SDL2.dll is copied beside it, so the build
     # directory runs without any PATH lookup.
+    target_link_libraries(goof_recomp PRIVATE comdlg32)
     target_link_options(goof_recomp PRIVATE -mconsole)
     set_target_properties(goof_recomp PROPERTIES OUTPUT_NAME GoofTroopRecomp)
     add_custom_command(TARGET goof_recomp POST_BUILD

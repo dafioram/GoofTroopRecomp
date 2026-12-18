@@ -44,17 +44,21 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--build-dir", type=Path, default=REPO / "build")
     ap.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
+    ap.add_argument("--no-aot", action="store_true",
+                    help="build host tests with -DGOOF_USE_AOT=OFF (no ROM/AOT dir required)")
     a = ap.parse_args(argv)
     build = a.build_dir.resolve()
+    build.mkdir(parents=True, exist_ok=True)
     aot = build / "generated" / "aot"
-    if not (aot / "dispatch_v2.c").is_file():
-        print(f"HOST TESTS: FAIL\n  {aot} not found -- run the setup first", file=sys.stderr)
+    if not a.no_aot and not (aot / "dispatch_v2.c").is_file():
+        print(f"HOST TESTS: FAIL\n  {aot} not found -- run the setup first (or pass --no-aot)", file=sys.stderr)
         return 2
     out = build / "host-tests"
     if out.exists():
         shutil.rmtree(out)
     names = [f"goof_{t}_test" for tests in GROUPS.values() for t in tests]
-    configure = ["cmake", "-S", str(REPO), "-B", str(out), f"-DGOOF_AOT_GENERATED_DIR={aot}",
+    aot_flag = "-DGOOF_USE_AOT=OFF" if a.no_aot else f"-DGOOF_AOT_GENERATED_DIR={aot}"
+    configure = ["cmake", "-S", str(REPO), "-B", str(out), aot_flag,
                  "-DGOOF_BUILD_FRONTEND=ON", "-DGOOF_BUILD_HOST_TESTS=ON"]
     if shutil.which("ninja"):
         configure[1:1] = ["-G", "Ninja"]

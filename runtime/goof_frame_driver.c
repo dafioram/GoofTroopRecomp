@@ -237,7 +237,16 @@ bool goof_execution_set_physical_frame(GuestExecution *g, uint64_t period) {
 bool goof_execution_enable_aot(GuestExecution *g,
                                const InterpAotEntryDescriptor *entries,
                                unsigned entry_count, uint8_t *ram) {
-    if (!g || !g->initialized || !entries || !entry_count || !ram) return false;
+    if (!g || !g->initialized || !ram) return false;
+    if (entry_count == 0) {
+        memset(&g->aot_cpu, 0, sizeof(g->aot_cpu));
+        g->aot_cpu.ram = ram;
+        g->aot_points = NULL;
+        g->aot_point_count = 0;
+        g->aot_kind_mask = 0;
+        return true;
+    }
+    if (!entries) return false;
     for (unsigned i = 0; i < entry_count; i++) {
         if (!entries[i].entry || !entries[i].pc24 || entries[i].pc24 > 0xFFFFFFu ||
             (entries[i].kind != INTERP_AOT_ENTRY_FUNCTION &&
@@ -254,7 +263,12 @@ bool goof_execution_enable_aot(GuestExecution *g,
 bool goof_execution_set_aot_kinds(GuestExecution *g, unsigned kind_mask) {
     unsigned valid = (1u << INTERP_AOT_ENTRY_FUNCTION) |
                      (1u << INTERP_AOT_ENTRY_CONTINUATION);
-    if (!g || !g->aot_points || !kind_mask || (kind_mask & ~valid)) return false;
+    if (!g || !kind_mask || (kind_mask & ~valid)) return false;
+    if (g->aot_point_count == 0) {
+        g->aot_kind_mask = 0;
+        return true;
+    }
+    if (!g->aot_points) return false;
     g->aot_kind_mask = kind_mask;
     return true;
 }

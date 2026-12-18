@@ -12,7 +12,7 @@ bool goof_run_frame_adapter_init(GoofRunFrameAdapter *a,
                                  unsigned entry_count, uint8_t *ram,
                                  GoofHardwareEvent hardware,
                                  uint64_t reset_budget) {
-  if (!a || !reset_snapshot || !entries || !entry_count || !ram) return false;
+  if (!a || !reset_snapshot || (entry_count && !entries) || !ram) return false;
   memset(a, 0, sizeof(*a));
   /* The validated cursor contract starts in native mode.  Execute only the
    * architectural reset prefix here, then transfer ownership of the exact

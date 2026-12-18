@@ -82,8 +82,16 @@
 #include <inttypes.h>
 #include <stdbool.h>
 #include <stdio.h>
+#include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <commdlg.h>
+#else
+#include <dirent.h>
+#endif
 
 #include "goof_app.h"
 #include "goof_compare.h"
@@ -185,7 +193,7 @@ static void input_help(FILE *out);
 
 static void usage(void) {
   fprintf(stderr,
-      "usage: goof_recomp ROM [--scale N] [--vsync on|off] [--epochs N]\n"
+      "usage: goof_recomp [ROM] [--scale N] [--vsync on|off] [--epochs N]\n"
       "                       [--debug] [--quiet] [--record PATH]\n"
       "                       [--headless-compare]\n"
       "                       [--suppress-present A:B] [--pause-at E:SECONDS]\n"
@@ -263,11 +271,136 @@ static void parse_pair(const char *text, uint64_t *a, double *b, bool b_is_int) 
   *b = second;
 }
 
+static bool has_rom_extension(const char *name) {
+  size_t len = strlen(name);
+  if (len < 4) return false;
+  const char *ext = name + len - 4;
+  return ext[0] == '.' &&
+         (tolower((unsigned char)ext[1]) == 's') &&
+         ((tolower((unsigned char)ext[2]) == 'f' && tolower((unsigned char)ext[3]) == 'c') ||
+          (tolower((unsigned char)ext[2]) == 'm' && tolower((unsigned char)ext[3]) == 'c'));
+}
+
+static bool file_readable(const char *path) {
+  FILE *f = fopen(path, "rb");
+  if (!f) return false;
+  fclose(f);
+  return true;
+}
+
+static bool join_dir_file(const char *dir, const char *file, char *out, size_t out_sz) {
+  size_t dlen = strlen(dir);
+  bool need_sep = dlen > 0 && dir[dlen - 1] != '/' && dir[dlen - 1] != '\\';
+  int n = snprintf(out, out_sz, "%s%s%s", dir, need_sep ? "/" : "", file);
+  return n > 0 && (size_t)n < out_sz;
+}
+
+static bool find_rom_in_dir(const char *dir, char *out, size_t out_sz) {
+  if (!dir || !*dir) return false;
+  if (join_dir_file(dir, "canonical.sfc", out, out_sz) && file_readable(out))
+    return true;
+  char candidate[4096] = {0};
+  int count = 0;
+#ifdef _WIN32
+  char pattern[4096];
+  if (!join_dir_file(dir, "*", pattern, sizeof pattern)) return false;
+  WIN32_FIND_DATAA fd;
+  HANDLE h = FindFirstFileA(pattern, &fd);
+  if (h == INVALID_HANDLE_VALUE) return false;
+  do {
+    if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) continue;
+    if (!has_rom_extension(fd.cFileName)) continue;
+    count++;
+    if (count == 1)
+      join_dir_file(dir, fd.cFileName, candidate, sizeof candidate);
+  } while (FindNextFileA(h, &fd));
+  FindClose(h);
+#else
+  DIR *dp = opendir(dir);
+  if (!dp) return false;
+  struct dirent *ent;
+  while ((ent = readdir(dp)) != NULL) {
+    if (ent->d_name[0] == '.') continue;
+    if (!has_rom_extension(ent->d_name)) continue;
+    char full[4096];
+    if (!join_dir_file(dir, ent->d_name, full, sizeof full)) continue;
+    if (!file_readable(full)) continue;
+    count++;
+    if (count == 1)
+      snprintf(candidate, sizeof candidate, "%s", full);
+  }
+  closedir(dp);
+#endif
+  if (count == 1 && candidate[0] != '\0') {
+    int n = snprintf(out, out_sz, "%s", candidate);
+    return n > 0 && (size_t)n < out_sz;
+  }
+  return false;
+}
+
+static bool pick_rom_dialog(char *out, size_t out_sz) {
+#ifdef _WIN32
+  char buf[4096] = {0};
+  OPENFILENAMEA ofn;
+  memset(&ofn, 0, sizeof ofn);
+  ofn.lStructSize = sizeof ofn;
+  ofn.lpstrFilter = "SNES ROM (*.sfc;*.smc)\0*.sfc;*.smc\0All Files (*.*)\0*.*\0";
+  ofn.lpstrFile = buf;
+  ofn.nMaxFile = (DWORD)sizeof buf;
+  ofn.lpstrTitle = "Select Goof Troop (USA) ROM";
+  ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+  if (GetOpenFileNameA(&ofn) && buf[0] != '\0') {
+    int n = snprintf(out, out_sz, "%s", buf);
+    return n > 0 && (size_t)n < out_sz;
+  }
+  return false;
+#else
+  static const char *const cmds[] = {
+    "zenity --file-selection --title=\"Select Goof Troop (USA) ROM\" "
+      "--file-filter=\"SNES ROM (*.sfc *.smc) | *.sfc *.smc\" "
+      "--file-filter=\"All files | *\" 2>/dev/null",
+    "kdialog --getopenfilename . \"*.sfc *.smc|SNES ROM (*.sfc *.smc)\" 2>/dev/null"
+  };
+  for (size_t i = 0; i < sizeof(cmds) / sizeof(cmds[0]); i++) {
+    FILE *p = popen(cmds[i], "r");
+    if (!p) continue;
+    char buf[4096] = {0};
+    bool got = fgets(buf, (int)sizeof buf, p) != NULL;
+    int rc = pclose(p);
+    if (got && rc == 0) {
+      size_t len = strlen(buf);
+      while (len > 0 && (buf[len - 1] == '\n' || buf[len - 1] == '\r'))
+        buf[--len] = '\0';
+      if (len > 0) {
+        int n = snprintf(out, out_sz, "%s", buf);
+        return n > 0 && (size_t)n < out_sz;
+      }
+    }
+  }
+  return false;
+#endif
+}
+
+static bool resolve_rom_path(char *out, size_t out_sz) {
+  char *base = SDL_GetBasePath();
+  if (base) {
+    bool found = find_rom_in_dir(base, out, out_sz);
+    SDL_free(base);
+    if (found) return true;
+  }
+  if (find_rom_in_dir(".", out, out_sz)) return true;
+  return pick_rom_dialog(out, out_sz);
+}
+
 static Options parse_options(int argc, char **argv) {
   Options o = {.scale = 3, .present_hz = 0.0, .epochs = 0};
-  if (argc < 2 || argv[1][0] == '-') usage();
-  o.rom_path = argv[1];
-  for (int i = 2; i < argc; i++) {
+  int start = 1;
+  if (argc >= 2 && argv[1][0] != '-') {
+    o.rom_path = argv[1];
+    start = 2;
+  }
+  for (int i = start; i < argc; i++) {
+    if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) usage();
     if (strcmp(argv[i], "--debug") == 0) { o.debug = true; continue; }
     if (strcmp(argv[i], "--quiet") == 0) { o.quiet = true; continue; }
     if (strcmp(argv[i], "--audio-pins-advisory") == 0) {
@@ -1933,6 +2066,15 @@ static int run_headless_compare(const Options *o) {
 
 int main(int argc, char **argv) {
   Options o = parse_options(argc, argv);
+  static char resolved_rom[4096];
+  if (!o.rom_path) {
+    if (!o.headless_compare &&
+        resolve_rom_path(resolved_rom, sizeof resolved_rom)) {
+      o.rom_path = resolved_rom;
+    } else {
+      usage();
+    }
+  }
   setvbuf(stdout, NULL, _IOLBF, 0);
 
   /* --headless-compare runs the very same coordinator with no window at
